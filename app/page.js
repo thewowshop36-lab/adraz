@@ -1,5 +1,6 @@
 'use client';
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { sb, Logo, uniqueSlug, loadStores, saveStore, storeLink } from './lib';
 
 const U = (id, w = 900) => `https://images.unsplash.com/${id}?auto=format&fit=crop&w=${w}&q=85`;
 
@@ -35,42 +36,12 @@ const colors = [
   { name: 'Rose', hex: '#e58bb1', filter: 'sepia(.5) hue-rotate(300deg) saturate(1.6)' },
 ];
 
-async function sb(path, method = 'GET', body) {
-  const url = process.env.NEXT_PUBLIC_SUPABASE_URL, key = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
-  if (!url || !key) return null;
-  try {
-    const r = await fetch(`${url}/rest/v1/${path}`, {
-      method,
-      headers: { apikey: key, Authorization: `Bearer ${key}`, 'Content-Type': 'application/json', Prefer: 'return=representation' },
-      body: body ? JSON.stringify(body) : undefined,
-    });
-    return r.ok ? r.json() : null;
-  } catch { return null; }
-}
-
-function Logo() {
-  return (
-    <div className="logo" aria-label="ADRaz">
-      <span className="logoAdr">ADR</span><span className="logoAz">az</span>
-      <svg className="logoSmile" viewBox="0 0 120 22" aria-hidden="true">
-        <path d="M4 4 Q60 26 108 6" fill="none" stroke="#f26522" strokeWidth="7" strokeLinecap="round" />
-        <path d="M96 2 L112 5 L101 16" fill="none" stroke="#f26522" strokeWidth="7" strokeLinecap="round" strokeLinejoin="round" />
-      </svg>
-    </div>
-  );
-}
-
 export default function Home() {
   const [products, setProducts] = useState(seed);
   const [cat, setCat] = useState('All');
   const [q, setQ] = useState('');
   const [pos, setPos] = useState(0);            // rail position, fractional index
   const [open, setOpen] = useState(null);
-  const [angle, setAngle] = useState(0);
-  const [auto, setAuto] = useState(true);
-  const [size, setSize] = useState('M');
-  const [color, setColor] = useState(colors[0]);
-  const [qty, setQty] = useState(1);
   const [cart, setCart] = useState([]);
   const [drawer, setDrawer] = useState(false);
   const [seller, setSeller] = useState(null);
@@ -86,12 +57,6 @@ export default function Home() {
     });
     try { const s = localStorage.getItem('adraz-seller'); if (s) setSeller(JSON.parse(s)); } catch {}
   }, []);
-
-  useEffect(() => {
-    if (!open || !auto) return;
-    const t = setInterval(() => setAngle(a => (a + 1.6) % 360), 30);
-    return () => clearInterval(t);
-  }, [open, auto]);
 
   const list = useMemo(
     () => products.filter(p => (cat === 'All' || p.cat === cat) && p.name.toLowerCase().includes(q.toLowerCase())),
@@ -132,9 +97,9 @@ export default function Home() {
     };
     raf.current = requestAnimationFrame(step);
   }
-  function openProduct(p) { setOpen(p); setAngle(0); setAuto(true); setSize('M'); setColor(colors[0]); setQty(1); }
-  function add(p, n = 1) {
-    setCart(c => [...c, { ...p, qty: n, size, color: color.name }]);
+  function openProduct(p) { setOpen(p); }
+  function add(p, n = 1, opts = {}) {
+    setCart(c => [...c, { ...p, qty: n, size: opts.size || 'M', color: opts.color || 'Original' }]);
     setDrawer(true); setOpen(null);
   }
   async function order(e) {
@@ -155,15 +120,13 @@ export default function Home() {
         const [name, price, cost, img, link, c] = l.split(',').map(s => s?.trim());
         return { name, price: +price, cost: +cost, img, link, cat: c || 'Tops', back: img };
       });
-      rows = rows.map(r => ({ tag: 'Seller', desc: 'Imported by ' + (seller?.store || 'seller'), back: r.back || r.img, cat: r.cat || 'Tops', ...r }));
+      rows = rows.map(r => ({ tag: 'Seller', desc: 'Imported by ' + (seller?.store || 'seller'), back: r.back || r.img, cat: r.cat || 'Tops', storeSlug: seller?.slug, ...r }));
       setProducts([...rows, ...products]);
-      rows.forEach(p => sb('products', 'POST', { name: p.name, category: p.cat, price: p.price, supplier_cost: p.cost, supplier_link: p.link, image_url: p.img, back_image_url: p.back, seller_email: seller?.email }));
-      setMsg(rows.length + ' products imported to your store. Profit stays yours.');
+      if (seller) { const upd = { ...seller, products: [...rows, ...(seller.products || [])] }; setSeller(upd); saveStore(upd); }
+      rows.forEach(p => sb('products', 'POST', { name: p.name, category: p.cat, price: p.price, supplier_cost: p.cost, supplier_link: p.link, image_url: p.img, back_image_url: p.back, seller_email: seller?.email, store_slug: seller?.slug }));
+      setMsg(rows.length + ' products imported. Your store link below now shows them — copy and share it.');
     } catch { setMsg('Import format check karein — name,price,cost,image,link,category'); }
   }
-
-  const norm = ((angle % 360) + 360) % 360;
-  const face = norm < 45 || norm > 315 ? 'Front' : norm < 135 ? 'Side' : norm < 225 ? 'Back' : 'Side';
 
   return (
     <main>
@@ -308,11 +271,11 @@ export default function Home() {
         {!seller ? (
           <form className="cardForm" onSubmit={e => {
             e.preventDefault();
-            const s = { email: form.email, store: form.store };
-            setSeller(s);
-            try { localStorage.setItem('adraz-seller', JSON.stringify(s)); } catch {}
-            sb('sellers', 'POST', { email: s.email, store_name: s.store });
-            setMsg('Store created: ' + s.store);
+            const slug = uniqueSlug(form.store, Object.keys(loadStores()));
+            const s = { email: form.email, store: form.store, slug, products: [] };
+            setSeller(s); saveStore(s);
+            sb('sellers', 'POST', { email: s.email, store_name: s.store, slug });
+            setMsg('Store live! Your store link is below — copy it and share anywhere.');
           }}>
             <input required type="email" placeholder="Seller email" onChange={e => setForm({ ...form, email: e.target.value })} />
             <input required placeholder="Store name" onChange={e => setForm({ ...form, store: e.target.value })} />
@@ -321,6 +284,12 @@ export default function Home() {
         ) : (
           <div className="cardForm">
             <h3>{seller.store}</h3>
+            <p className="fine">Your live store link — anyone opening it in Chrome sees only your products:</p>
+            <div className="linkBox">
+              <input readOnly value={typeof window !== 'undefined' ? storeLink(seller) : '/store/' + seller.slug} onFocus={e => e.target.select()} />
+              <button className="black" onClick={async () => { try { await navigator.clipboard.writeText(storeLink(seller)); setMsg('Store link copied!'); } catch { setMsg('Long-press the link to copy it.'); } }}>Copy link</button>
+              <a className="pill" href={typeof window !== 'undefined' ? storeLink(seller) : '#'} target="_blank" rel="noreferrer">Open my store ↗</a>
+            </div>
             <p>Import products — one per line:<br /><code>name, selling price, supplier cost, image url, supplier link, category</code><br />or paste a JSON array.</p>
             <textarea rows="6" placeholder={'Hoodie,189,100,https://image...,https://supplier...,Hoodies'} onChange={e => setForm({ ...form, import: e.target.value })} />
             <button className="black" onClick={importText}>Import products</button>
@@ -339,66 +308,7 @@ export default function Home() {
         <p className="fine">ADRaz — drag it, turn it, wear it.</p>
       </footer>
 
-      {/* ---------- 360 PRODUCT ---------- */}
-      {open && (
-        <div className="modal" onClick={() => setOpen(null)}>
-          <div className="sheet" onClick={e => e.stopPropagation()}>
-            <div className="stage">
-              <div className="hanger big"><span className="hook" /><span className="bar" /></div>
-              <div
-                className="spin"
-                style={{ transform: `rotateY(${angle}deg)` }}
-                onPointerDown={e => { drag.current = { x: e.clientX }; setAuto(false); e.currentTarget.setPointerCapture?.(e.pointerId); }}
-                onPointerMove={e => { if (drag.current) { setAngle(a => a + (e.clientX - drag.current.x) * 0.9); drag.current.x = e.clientX; } }}
-                onPointerUp={() => { drag.current = null; }}
-              >
-                <img src={open.img} alt={open.name + ' front'} draggable="false" style={{ filter: color.filter }} />
-                <img className="backFace" src={open.back} alt={open.name + ' back'} draggable="false" style={{ filter: color.filter }} />
-              </div>
-              <div className="shadow" />
-              <p className="anglePill">{Math.round(norm)}° · {face} · drag to rotate 360°</p>
-              <div className="thumbs">
-                {[['Front', 0, open.img], ['Side', 90, open.img], ['Back', 180, open.back], ['Side', 270, open.back]].map(([label, a, src]) => (
-                  <button key={label + a} className={'thumb ' + (Math.abs(norm - a) < 20 ? 'on' : '')} onClick={() => { setAuto(false); setAngle(a); }}>
-                    <img src={src} alt={label} /><small>{label} {a}°</small>
-                  </button>
-                ))}
-              </div>
-              <div className="stageBtns">
-                <button className="pill" onClick={() => setAuto(!auto)}>Auto rotate {auto ? 'OFF' : 'ON'}</button>
-                <button className="pill on" onClick={() => { setAuto(false); setAngle(180); }}>Back side</button>
-              </div>
-            </div>
-            <div className="detail">
-              <button className="pill closeBtn" onClick={() => setOpen(null)}>✕ Close</button>
-              <p className="eyebrow">{open.cat} {open.tag ? '· ' + open.tag : ''}</p>
-              <h2>{open.name}</h2>
-              <h3 className="price">AED {open.price}</h3>
-              <p>{open.desc}</p>
-              <p className="fine">Front and back are real photos. Side angle is illustrative until the seller adds a side photo.</p>
-              <h4>Colour — {color.name}</h4>
-              <div className="swatches">
-                {colors.map(c => (
-                  <button key={c.name} title={c.name} className={'swatch ' + (color.name === c.name ? 'on' : '')} style={{ background: c.hex }} onClick={() => setColor(c)} />
-                ))}
-              </div>
-              <h4>Size</h4>
-              <div className="sizes">
-                {['S', 'M', 'L', 'XL'].map(s => <button key={s} className={'pill ' + (size === s ? 'on' : '')} onClick={() => setSize(s)}>{s}</button>)}
-              </div>
-              <p className="fine">Measurements — S: chest 96cm · M: 102cm · L: 108cm · XL: 114cm</p>
-              <h4>Quantity</h4>
-              <div className="sizes">
-                <button className="pill" onClick={() => setQty(Math.max(1, qty - 1))}>−</button>
-                <strong>{qty}</strong>
-                <button className="pill" onClick={() => setQty(qty + 1)}>+</button>
-              </div>
-              <button className="black big" onClick={() => add(open, qty)}>Add to bag — AED {open.price * qty}</button>
-              <p className="fine">Cash on delivery · WhatsApp confirmation · Easy size exchange</p>
-            </div>
-          </div>
-        </div>
-      )}
+      {open && <ProductModal key={open.name} p={open} onClose={() => setOpen(null)} onAdd={add} />}
 
       {/* ---------- CART DRAWER ---------- */}
       {drawer && (
@@ -431,5 +341,108 @@ export default function Home() {
         </div>
       )}
     </main>
+  );
+}
+
+// 360 view runs on refs + rAF and writes transform directly to the DOM,
+// so rotating never re-renders the page (that froze/reloaded the product).
+function ProductModal({ p, onClose, onAdd }) {
+  const [auto, setAuto] = useState(true);
+  const [size, setSize] = useState('M');
+  const [color, setColor] = useState(colors[0]);
+  const [qty, setQty] = useState(1);
+  const [face, setFace] = useState(0);
+  const angle = useRef(0);
+  const spinRef = useRef(null);
+  const pillRef = useRef(null);
+  const dragX = useRef(null);
+
+  function paint() {
+    const norm = ((angle.current % 360) + 360) % 360;
+    if (spinRef.current) spinRef.current.style.transform = `rotateY(${angle.current}deg)`;
+    const label = norm < 45 || norm > 315 ? 'Front' : norm < 135 ? 'Side' : norm < 225 ? 'Back' : 'Side';
+    if (pillRef.current) pillRef.current.textContent = `${Math.round(norm)}° · ${label} · drag to rotate 360°`;
+  }
+  useEffect(() => {
+    paint();
+    document.body.style.overflow = 'hidden';
+    const esc = e => { if (e.key === 'Escape') onClose(); };
+    window.addEventListener('keydown', esc);
+    return () => { document.body.style.overflow = ''; window.removeEventListener('keydown', esc); };
+  }, []);
+  useEffect(() => {
+    if (!auto) return;
+    let raf, last = performance.now();
+    const tick = now => {
+      if (!document.hidden && dragX.current === null) {
+        angle.current = (angle.current + Math.min(50, now - last) * 0.045) % 360;
+        paint();
+      }
+      last = now;
+      raf = requestAnimationFrame(tick);
+    };
+    raf = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf);
+  }, [auto]);
+
+  return (
+    <div className="modal" onClick={onClose}>
+      <div className="sheet" onClick={e => e.stopPropagation()}>
+        <div className="stage">
+          <div className="hanger big"><span className="hook" /><span className="bar" /></div>
+          <div
+            ref={spinRef}
+            className="spin"
+            onPointerDown={e => { dragX.current = e.clientX; setAuto(false); e.currentTarget.setPointerCapture?.(e.pointerId); }}
+            onPointerMove={e => { if (dragX.current !== null) { angle.current += (e.clientX - dragX.current) * 0.9; dragX.current = e.clientX; paint(); } }}
+            onPointerUp={() => { dragX.current = null; setFace(Math.round((((angle.current % 360) + 360) % 360) / 90) % 4); }}
+            onPointerCancel={() => { dragX.current = null; }}
+          >
+            <img src={p.img} alt={p.name + ' front'} draggable="false" decoding="async" style={{ filter: color.filter }} />
+            <img className="backFace" src={p.back} alt={p.name + ' back'} draggable="false" decoding="async" style={{ filter: color.filter }} />
+          </div>
+          <div className="shadow" />
+          <p className="anglePill" ref={pillRef}>0° · Front · drag to rotate 360°</p>
+          <div className="thumbs">
+            {[['Front', 0, p.img], ['Side', 90, p.img], ['Back', 180, p.back], ['Side', 270, p.back]].map(([label, a, src], i) => (
+              <button key={label + a} className={'thumb ' + (face === i ? 'on' : '')} onClick={() => { setAuto(false); angle.current = a; setFace(i); paint(); }}>
+                <img src={src} alt={label} loading="lazy" /><small>{label} {a}°</small>
+              </button>
+            ))}
+          </div>
+          <div className="stageBtns">
+            <button className="pill" onClick={() => setAuto(!auto)}>Auto rotate {auto ? 'OFF' : 'ON'}</button>
+            <button className="pill on" onClick={() => { setAuto(false); angle.current = 180; setFace(2); paint(); }}>Back side</button>
+          </div>
+        </div>
+        <div className="detail">
+          <button className="pill closeBtn" onClick={onClose}>✕ Close</button>
+          <p className="eyebrow">{p.cat} {p.tag ? '· ' + p.tag : ''}</p>
+          <h2>{p.name}</h2>
+          <h3 className="price">AED {p.price}</h3>
+          <p>{p.desc}</p>
+          <p className="fine">Front and back are real photos. Side angle is illustrative until the seller adds a side photo.</p>
+          <h4>Colour — {color.name}</h4>
+          <div className="swatches">
+            {colors.map(c => (
+              <button key={c.name} title={c.name} className={'swatch ' + (color.name === c.name ? 'on' : '')} style={{ background: c.hex }} onClick={() => setColor(c)} />
+            ))}
+          </div>
+          <h4>Size</h4>
+          <div className="sizes">
+            {['S', 'M', 'L', 'XL'].map(s2 => <button key={s2} className={'pill ' + (size === s2 ? 'on' : '')} onClick={() => setSize(s2)}>{s2}</button>)}
+          </div>
+          <p className="fine">Measurements — S: chest 96cm · M: 102cm · L: 108cm · XL: 114cm</p>
+          <h4>Quantity</h4>
+          <div className="sizes">
+            <button className="pill" onClick={() => setQty(Math.max(1, qty - 1))}>−</button>
+            <strong>{qty}</strong>
+            <button className="pill" onClick={() => setQty(qty + 1)}>+</button>
+          </div>
+          <button className="black big" onClick={() => onAdd(p, qty, { size, color: color.name })}>Add to bag — AED {p.price * qty}</button>
+          <p className="fine">Cash on delivery · WhatsApp confirmation · Easy size exchange</p>
+        </div>
+      </div>
+    </div>
   );
 }

@@ -182,3 +182,11 @@ input,select,textarea{width:100%;padding:13px 16px;border:1px solid var(--line);
   .arrow{width:44px;height:44px}
 }
 @media(prefers-reduced-motion:reduce){.marqueeTrack{animation:none}}
+
+/* store link */
+.logo{text-decoration:none}
+.linkBox{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:14px 0}
+.linkBox input{flex:1;min-width:220px;margin:0;font-size:13px}
+.storeHead{padding-bottom:0}
+.storeHead h2{margin-bottom:6px}
+.spin{will-change:transform}

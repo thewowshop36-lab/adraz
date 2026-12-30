@@ -10,3 +10,6 @@ create policy "public read products" on public.products for select using(true);
 create policy "public insert products" on public.products for insert with check(true);
 create policy "public insert orders" on public.orders for insert with check(true);
 create policy "public insert sellers" on public.sellers for insert with check(true);
+alter table public.sellers add column if not exists slug text unique;
+alter table public.products add column if not exists store_slug text;
+create policy "public read sellers" on public.sellers for select using(true);
