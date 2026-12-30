@@ -1,0 +1,1 @@
+import './globals.css';export const metadata={title:'ADRaz — 3D Marketplace',description:'ADRaz dropshipping marketplace with 3D product rail'};export default function RootLayout({children}){return <html lang="en"><body>{children}</body></html>}
