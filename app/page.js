@@ -1,6 +1,7 @@
 'use client';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { sb, Logo, uniqueSlug, loadStores, saveStore, storeLink } from './lib';
+import { ImportBox, OrdersPanel, createOrder, DELIVERY_NOTE } from './dropship';
 
 const U = (id, w = 900) => `https://images.unsplash.com/${id}?auto=format&fit=crop&w=${w}&q=85`;
 
@@ -52,8 +53,8 @@ export default function Home() {
   const raf = useRef(null);
 
   useEffect(() => {
-    sb('products?select=*').then(d => {
-      if (d?.length) setProducts(d.map(p => ({ name: p.name, cat: p.category, price: +p.price, cost: +p.supplier_cost, img: p.image_url, back: p.back_image_url || p.image_url, tag: 'Seller', desc: '' })));
+    sb('public_products?select=*').then(d => {
+      if (d?.length) setProducts(d.map(p => ({ name: p.name, cat: p.category, price: +p.price, img: p.image_url, back: p.back_image_url || p.image_url, tag: 'Seller', desc: '', supplier: 'Supplier' })));
     });
     try { const s = localStorage.getItem('adraz-seller'); if (s) setSeller(JSON.parse(s)); } catch {}
   }, []);
@@ -102,30 +103,21 @@ export default function Home() {
     setCart(c => [...c, { ...p, qty: n, size: opts.size || 'M', color: opts.color || 'Original' }]);
     setDrawer(true); setOpen(null);
   }
-  async function order(e) {
+  function order(e) {
     e.preventDefault();
-    await sb('orders', 'POST', { customer_name: form.name, phone: form.phone, address: form.address, items: cart, total });
+    // Seller-side record keeps supplier SKU/cost for the Forward-to-Markaz
+    // packet; the customer WhatsApp below never shows them.
+    const o = createOrder({ store: seller, customer: { name: form.name, phone: form.phone, address: form.address }, cart });
     const wa = process.env.NEXT_PUBLIC_WHATSAPP_NUMBER || '971500000000';
-    window.open(`https://wa.me/${wa}?text=${encodeURIComponent('ADRaz order — AED ' + total + '\n' + cart.map(x => `${x.name} x${x.qty || 1}`).join('\n') + `\nName: ${form.name}\nPhone: ${form.phone}\nAddress: ${form.address}`)}`);
-    setMsg('Order placed. Cash on delivery — pay when your parcel arrives.');
+    window.open(`https://wa.me/${wa}?text=${encodeURIComponent('ADRaz order ' + o.id + ' — AED ' + total + '\n' + cart.map(x => `${x.name} x${x.qty || 1}`).join('\n') + `\nName: ${form.name}\nPhone: ${form.phone}\nAddress: ${form.address}`)}`);
+    setMsg('Order placed. Cash on delivery — parcel Markaz/supplier bhejega, paisay delivery par dein.');
     setCart([]);
   }
-  function importText() {
-    try {
-      let rows;
-      const raw = (form.import || '').trim();
-      if (!raw) return setMsg('Paste CSV lines or JSON first.');
-      if (raw.startsWith('[')) rows = JSON.parse(raw);
-      else rows = raw.split('\n').filter(Boolean).map(l => {
-        const [name, price, cost, img, link, c] = l.split(',').map(s => s?.trim());
-        return { name, price: +price, cost: +cost, img, link, cat: c || 'Tops', back: img };
-      });
-      rows = rows.map(r => ({ tag: 'Seller', desc: 'Imported by ' + (seller?.store || 'seller'), back: r.back || r.img, cat: r.cat || 'Tops', storeSlug: seller?.slug, ...r }));
-      setProducts([...rows, ...products]);
-      if (seller) { const upd = { ...seller, products: [...rows, ...(seller.products || [])] }; setSeller(upd); saveStore(upd); }
-      rows.forEach(p => sb('products', 'POST', { name: p.name, category: p.cat, price: p.price, supplier_cost: p.cost, supplier_link: p.link, image_url: p.img, back_image_url: p.back, seller_email: seller?.email, store_slug: seller?.slug }));
-      setMsg(rows.length + ' products imported. Your store link below now shows them — copy and share it.');
-    } catch { setMsg('Import format check karein — name,price,cost,image,link,category'); }
+  function onImport(rows) {
+    rows = rows.map(r => ({ desc: 'Imported by ' + (seller?.store || 'seller'), storeSlug: seller?.slug, ...r }));
+    setProducts([...rows, ...products]);
+    if (seller) { const upd = { ...seller, products: [...rows, ...(seller.products || [])] }; setSeller(upd); saveStore(upd); }
+    rows.forEach(p => sb('products', 'POST', { name: p.name, category: p.cat, price: p.price, supplier_cost: p.cost, supplier_link: p.link, image_url: p.img, back_image_url: p.back, seller_email: seller?.email, store_slug: seller?.slug, sku: p.sku, supplier: p.supplier }));
   }
 
   return (
@@ -253,7 +245,7 @@ export default function Home() {
                 {p.tag && <span className="tag">{p.tag}</span>}
               </div>
               <h3>{p.name}</h3>
-              <p>{p.cat} · <strong>AED {p.price}</strong></p>
+              <p>{p.cat} · <strong>{p.cur || 'AED'} {p.price}</strong></p>
               <div className="prodBtns">
                 <button className="pill" onClick={() => openProduct(p)}>3D view</button>
                 <button className="black" onClick={() => add(p)}>Add to bag</button>
@@ -266,8 +258,8 @@ export default function Home() {
       {/* ---------- SELLER ---------- */}
       <section id="seller" className="section sellerSec">
         <p className="eyebrow">SELLER / DROPSHIPPING</p>
-        <h2>Open your store. Import. Earn the profit.</h2>
-        <p className="heroSub">Like Shopify dropshipping and Markaz — create a store, import products from any supplier, set your price. Customer pays cash on delivery, you forward the order to the supplier and keep the difference.</p>
+        <h2>Open your store. Import from Markaz. Earn the profit.</h2>
+        <p className="heroSub">Markaz / Shopify dropshipping: store banayein, Markaz se products import karein, apna margin lagayein. {DELIVERY_NOTE}</p>
         {!seller ? (
           <form className="cardForm" onSubmit={e => {
             e.preventDefault();
@@ -290,15 +282,11 @@ export default function Home() {
               <button className="black" onClick={async () => { try { await navigator.clipboard.writeText(storeLink(seller)); setMsg('Store link copied!'); } catch { setMsg('Long-press the link to copy it.'); } }}>Copy link</button>
               <a className="pill" href={typeof window !== 'undefined' ? storeLink(seller) : '#'} target="_blank" rel="noreferrer">Open my store ↗</a>
             </div>
-            <p>Import products — one per line:<br /><code>name, selling price, supplier cost, image url, supplier link, category</code><br />or paste a JSON array.</p>
-            <textarea rows="6" placeholder={'Hoodie,189,100,https://image...,https://supplier...,Hoodies'} onChange={e => setForm({ ...form, import: e.target.value })} />
-            <button className="black" onClick={importText}>Import products</button>
-            <div className="profitBox">
-              <span>Selling price <b>AED 189</b></span><span>Supplier cost <b>AED 100</b></span><span className="profit">Your profit <b>AED 89</b></span>
-            </div>
+            <ImportBox onImport={onImport} setMsg={setMsg} />
             <button className="pill" onClick={() => { setSeller(null); try { localStorage.removeItem('adraz-seller'); } catch {} }}>Sign out store</button>
           </div>
         )}
+        {seller && <OrdersPanel storeSlug={seller.slug} />}
         {msg && <p className="msg">{msg}</p>}
       </section>
 
@@ -332,6 +320,7 @@ export default function Home() {
                   <input required placeholder="Your name" onChange={e => setForm({ ...form, name: e.target.value })} />
                   <input required placeholder="Phone / WhatsApp" onChange={e => setForm({ ...form, phone: e.target.value })} />
                   <input required placeholder="Delivery address" onChange={e => setForm({ ...form, address: e.target.value })} />
+                  <p className="fine">Parcel Markaz/supplier deliver karega. Cash on delivery.</p>
                   <button className="black big">Place order — COD + WhatsApp</button>
                 </form>
               </>

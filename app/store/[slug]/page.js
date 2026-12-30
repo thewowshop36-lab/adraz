@@ -1,6 +1,7 @@
 'use client';
 import { use, useEffect, useState } from 'react';
 import { sb, Logo, loadStores, saveStore, decodeStore, storeLink } from '../../lib';
+import { ImportBox, OrdersPanel, createOrder, DELIVERY_NOTE } from '../../dropship';
 
 export default function StorePage({ params }) {
   const { slug } = use(params);
@@ -20,10 +21,10 @@ export default function StorePage({ params }) {
     sb(`sellers?slug=eq.${encodeURIComponent(slug)}&select=*`).then(rows => {
       if (rows?.[0]) setStore(s => ({ ...(s || {}), store: rows[0].store_name, slug, email: rows[0].email, products: s?.products || [] }));
     });
-    sb(`products?store_slug=eq.${encodeURIComponent(slug)}&select=*`).then(rows => {
+    sb(`public_products?store_slug=eq.${encodeURIComponent(slug)}&select=*`).then(rows => {
       if (rows?.length) setStore(s => ({
         ...(s || { slug, store: slug }),
-        products: rows.map(p => ({ name: p.name, cat: p.category, price: +p.price, cost: +p.supplier_cost, img: p.image_url, back: p.back_image_url || p.image_url, link: p.supplier_link, tag: 'Seller' })),
+        products: rows.map(p => ({ name: p.name, cat: p.category, price: +p.price, img: p.image_url, back: p.back_image_url || p.image_url, supplier: 'Supplier', tag: 'Seller' })),
       }));
     });
   }, [slug]);
@@ -32,27 +33,16 @@ export default function StorePage({ params }) {
     rows = rows.map(r => ({ tag: 'Seller', cat: r.cat || 'Tops', back: r.back || r.img, ...r }));
     const upd = { ...store, products: [...rows, ...(store.products || [])] };
     setStore(upd); saveStore(upd);
-    rows.forEach(p => sb('products', 'POST', { name: p.name, category: p.cat, price: p.price, supplier_cost: p.cost, supplier_link: p.link, image_url: p.img, back_image_url: p.back, seller_email: store.email, store_slug: slug }));
+    rows.forEach(p => sb('products', 'POST', { name: p.name, category: p.cat, price: p.price, supplier_cost: p.cost, supplier_link: p.link, image_url: p.img, back_image_url: p.back, seller_email: store.email, store_slug: slug, sku: p.sku, supplier: p.supplier }));
     setMsg(rows.length + ' product(s) added. Copy the new store link below and share it.');
-  }
-  function importText() {
-    try {
-      const raw = (form.import || '').trim();
-      if (!raw) return setMsg('Paste CSV lines or JSON first.');
-      const rows = raw.startsWith('[') ? JSON.parse(raw) : raw.split('\n').filter(Boolean).map(l => {
-        const [name, price, cost, img, link, c] = l.split(',').map(s => s?.trim());
-        return { name, price: +price, cost: +cost, img, link, cat: c || 'Tops' };
-      });
-      addProducts(rows);
-    } catch { setMsg('Import format: name,price,cost,image,link,category'); }
   }
   const total = cart.reduce((s, p) => s + p.price, 0);
   function order(e) {
     e.preventDefault();
-    sb('orders', 'POST', { customer_name: form.name, phone: form.phone, address: form.address, items: cart, total });
+    const o = createOrder({ store, customer: { name: form.name, phone: form.phone, address: form.address }, cart });
     const wa = process.env.NEXT_PUBLIC_WHATSAPP_NUMBER || '971500000000';
-    window.open(`https://wa.me/${wa}?text=${encodeURIComponent(`ADRaz order from ${store.store} — AED ${total}\n` + cart.map(x => x.name).join('\n') + `\nName: ${form.name}\nPhone: ${form.phone}\nAddress: ${form.address}`)}`);
-    setMsg('Order placed. Cash on delivery.'); setCart([]);
+    window.open(`https://wa.me/${wa}?text=${encodeURIComponent(`ADRaz order ${o.id} from ${store.store} — ${total}\n` + cart.map(x => x.name).join('\n') + `\nName: ${form.name}\nPhone: ${form.phone}\nAddress: ${form.address}`)}`);
+    setMsg('Order placed. Cash on delivery — parcel Markaz/supplier bhejega.'); setCart([]);
   }
 
   if (!store) return (
@@ -75,6 +65,7 @@ export default function StorePage({ params }) {
         <p className="eyebrow">ADRaz SELLER STORE</p>
         <h2>{store.store}</h2>
         <p className="fine">adraz.vercel.app/store/{slug} · Cash on delivery · WhatsApp order</p>
+        <p className="fine">{DELIVERY_NOTE}</p>
         <div className="linkBox">
           <input readOnly value={typeof window !== 'undefined' ? storeLink(store) : ''} onFocus={e => e.target.select()} />
           <button className="black" onClick={async () => { try { await navigator.clipboard.writeText(storeLink(store)); setMsg('Store link copied! Share it on WhatsApp, TikTok, Facebook.'); } catch { setMsg('Long-press the link to copy it.'); } }}>Copy store link</button>
@@ -94,7 +85,7 @@ export default function StorePage({ params }) {
                 <span className="tag">{store.store}</span>
               </div>
               <h3>{p.name}</h3>
-              <p>{p.cat} · <strong>AED {p.price}</strong></p>
+              <p>{p.cat} · <strong>{p.cur || 'AED'} {p.price}</strong></p>
               <div className="prodBtns"><button className="black" onClick={() => setCart([...cart, p])}>Add to bag</button></div>
             </article>
           ))}
@@ -113,19 +104,18 @@ export default function StorePage({ params }) {
               <input placeholder="Selling price (AED)" inputMode="numeric" onChange={e => setForm({ ...form, pprice: e.target.value })} />
               <input placeholder="Supplier cost (AED)" inputMode="numeric" onChange={e => setForm({ ...form, pcost: e.target.value })} />
               <input placeholder="Product image link" onChange={e => setForm({ ...form, pimg: e.target.value })} />
+              <input placeholder="Supplier SKU (Markaz: MKZ-…)" onChange={e => setForm({ ...form, psku: e.target.value })} />
               <input placeholder="Supplier product link" onChange={e => setForm({ ...form, plink: e.target.value })} />
               <input placeholder="Category (Hoodies, Tops, Bags…)" onChange={e => setForm({ ...form, pcat: e.target.value })} />
               <button className="black" onClick={() => {
                 if (!form.pname || !form.pprice || !form.pimg) return setMsg('Name, price and image link are required.');
-                addProducts([{ name: form.pname, price: +form.pprice, cost: +form.pcost || 0, img: form.pimg, link: form.plink, cat: form.pcat || 'Tops' }]);
+                addProducts([{ name: form.pname, price: +form.pprice, cost: +form.pcost || 0, img: form.pimg, link: form.plink, cat: form.pcat || 'Tops', sku: form.psku || '', supplier: /^MKZ-/i.test(form.psku || '') ? 'Markaz' : 'Supplier', cur: /^MKZ-/i.test(form.psku || '') ? 'PKR' : 'AED' }]);
               }}>Add product to my store</button>
-              <h3 style={{ marginTop: 26 }}>Import many products</h3>
-              <p>One per line: <code>name, selling price, supplier cost, image url, supplier link, category</code> — or paste a JSON array.</p>
-              <textarea rows="5" placeholder={'Hoodie,189,100,https://image...,https://supplier...,Hoodies'} onChange={e => setForm({ ...form, import: e.target.value })} />
-              <button className="black" onClick={importText}>Import products</button>
+              <ImportBox onImport={addProducts} setMsg={setMsg} />
               <p className="fine">After adding, copy the store link at the top again — the new link carries your latest products to any Chrome.</p>
             </div>
           )}
+        {manage && <OrdersPanel storeSlug={slug} />}
       </section>
 
       <section id="bag" className="section">
@@ -133,13 +123,14 @@ export default function StorePage({ params }) {
         {!cart.length && <p className="fine">Bag is empty.</p>}
         {cart.map((p, i) => (
           <div className="cartRow" key={i}><img src={p.img} alt={p.name} />
-            <div><strong>{p.name}</strong><small>{store.store}</small></div><b>AED {p.price}</b>
+            <div><strong>{p.name}</strong><small>{store.store}</small></div><b>{p.cur || 'AED'} {p.price}</b>
             <button className="pill" onClick={() => setCart(cart.filter((_, j) => j !== i))}>✕</button>
           </div>
         ))}
         {!!cart.length && (
           <form className="cardForm" onSubmit={order}>
-            <h3>Total AED {total} (cash on delivery)</h3>
+            <h3>Total {total} (cash on delivery)</h3>
+            <p className="fine">Parcel Markaz/supplier deliver karega, ADRaz nahi.</p>
             <input required placeholder="Your name" onChange={e => setForm({ ...form, name: e.target.value })} />
             <input required placeholder="Phone / WhatsApp" onChange={e => setForm({ ...form, phone: e.target.value })} />
             <input required placeholder="Delivery address" onChange={e => setForm({ ...form, address: e.target.value })} />

@@ -13,3 +13,18 @@ create policy "public insert sellers" on public.sellers for insert with check(tr
 alter table public.sellers add column if not exists slug text unique;
 alter table public.products add column if not exists store_slug text;
 create policy "public read sellers" on public.sellers for select using(true);
+-- Dropshipping (Markaz/Shopify): supplier fields are seller-only.
+alter table public.products add column if not exists sku text;
+alter table public.products add column if not exists supplier text;
+alter table public.orders add column if not exists store_slug text;
+alter table public.orders add column if not exists profit numeric default 0;
+-- orders.status: pending -> forwarded (to Markaz/supplier) -> delivered.
+-- NOTE: no public SELECT policy on orders (customer phone/address). Seller
+-- order reading across devices needs seller auth; until then the packet
+-- dashboard works on the seller's own device + orders insert to Supabase.
+-- Customers read products ONLY through this view (no cost/SKU/supplier link).
+create or replace view public.public_products as
+  select id, name, category, price, image_url, back_image_url, colors, sizes, store_slug, created_at
+  from public.products;
+drop policy if exists "public read products" on public.products;
+grant select on public.public_products to anon, authenticated;

@@ -39,8 +39,11 @@ export function saveStore(store) {
 export function encodeStore(store) {
   const slim = {
     slug: store.slug, store: store.store,
+    // Customer-facing only: supplier cost / SKU / link must never travel in
+    // the share link — anyone can decode it. Seller keeps full data locally
+    // (and in Supabase when connected).
     products: (store.products || []).slice(0, 60).map(p => ({
-      name: p.name, cat: p.cat, price: p.price, cost: p.cost, img: p.img, back: p.back, link: p.link,
+      name: p.name, cat: p.cat, price: p.price, img: p.img, back: p.back, cur: p.cur,
     })),
   };
   const bytes = new TextEncoder().encode(JSON.stringify(slim));
